@@ -581,6 +581,66 @@ describe("instantiating a blueprint", () => {
     });
   });
 
+  it("binds each connection every user has that the blueprint names from the new workspace's own",
+      async () => {
+    // A workspace's ambient record of a vendor, as ensureAmbientCapsules provisions it.
+    let ambient = (impl: any, id: number, vendorId: string) => {
+      impl.storage.nextGatekeeperId.put(id + 1);
+      impl.storage.gatekeepers.put({
+        id, resourceTitle: vendorId, class: {} as any,
+        creationSpec: { type: "ambient", vendorId, accountId: id },
+      });
+    };
+
+    let blueprintId!: string;
+    await withWorkspace(async ({ impl, client }) => {
+      await commitToGadget(impl, V1);
+      ambient(impl, 7, "custom");
+      let [record] = [...impl.storage.gadgets.list()];
+      impl.storage.gadgets.put({ ...record, bindings: { MEDIA: { target: 7 } } });
+      blueprintId = (await createBlueprint(client)).id;
+    });
+    // Published as a connection to name, not one for the user to fill.
+    let metadata = (await publishedMetadata(blueprintId))!;
+    expect(metadata.bindings).toEqual({});
+    expect(metadata.ambientBindings).toEqual({ MEDIA: { vendorId: "custom" } });
+
+    await withWorkspace(async ({ instance, impl }) => {
+      ambient(impl, 3, "context");
+      ambient(impl, 4, "custom");
+      await instantiate(instance, blueprintId);
+      let [gadget] = [...impl.storage.gadgets.list()];
+      expect(gadget.bindings).toEqual({ MEDIA: { target: 4 } });
+    });
+
+    // An owner with no account for the vendor gets the gadget without the binding.
+    await withWorkspace(async ({ instance, impl }) => {
+      await instantiate(instance, blueprintId);
+      let [gadget] = [...impl.storage.gadgets.list()];
+      expect(gadget.bindings).toEqual({});
+    });
+
+    // The field arrives in uploaded archives: malformed entries are dropped, not bound.
+    await withWorkspace(async ({ instance, impl }) => {
+      ambient(impl, 4, "custom");
+      await instantiate(instance, blueprintId, {
+        ...metadata,
+        ambientBindings: {
+          GADGET: { vendorId: "custom" }, "not a name": { vendorId: "custom" },
+          LOUD: { vendorId: "CUSTOM" }, NONE: null, MEDIA: { vendorId: "custom" },
+        } as any,
+      });
+      let [gadget] = [...impl.storage.gadgets.list()];
+      expect(gadget.bindings).toEqual({ MEDIA: { target: 4 } });
+    });
+
+    // The agent's path is told to bind it, since a gadget it creates is its chat's to wire up.
+    await withWorkspace(async ({ impl }) => {
+      let { notes } = await impl.fetchBlueprint(blueprintId);
+      expect(notes).toContain("MEDIA (the custom gatekeeper's connection)");
+    });
+  });
+
   it("merges the release into a history of the gadget's own, and has it follow the blueprint",
       async () => {
     let blueprintId!: string;

@@ -29,7 +29,7 @@ A blueprint does **not** capture:
 
 - The gadget's SQLite storage contents.
 - AI chat history, or the gadget's commit history. Its commit messages hold chat titles and its authors include collaborators, neither of which the publisher chose to share.
-- Live connections or credentials. Only the *shape* of each binding (its type, gatekeeper name, resource type ID or legacy URL pattern, etc.) is recorded.
+- Live connections or credentials. Only the *shape* of each binding (its type, gatekeeper name, resource type ID or legacy URL pattern, etc.) is recorded, and for a connection every user has, only its vendor.
 
 ## Binding Annotations
 
@@ -56,6 +56,10 @@ Blueprints support five types of bindings, matching the types of gatekeepers:
 5. **Skills library** (`type: "contextLibrary"`, optionally `optional: true`) -- gives the gadget `env.<NAME>`, the Context Library read session (`ContextLibrary`, the types the Context gatekeeper serves) of whoever instantiates the blueprint, read-only. `listSkillCollections()` lists the collections the user can read that hold skills, each with `audience` (`"public"` for a public collection or a private one everyone in the sharing domain can view, `"shared"` for a private one with other members, `"private"` for one only that user can read); it says nothing about which of the workspace's collaborators can read a collection, so the form warns on `audience` alone. `listSkills(collectionId)` lists one collection's skills and `readSkill(collectionId, manifestPath)` returns a skill's text files, SKILL.md first (binary files and files over 256 KB are left out, and a skill of more than 100 files or more than 1 MB of text is refused). Listing collections records no observation, as `list()` with no collection does; listing or reading one collection is an observation of that collection only, so a viewer or collaborator who cannot read it is refused what the gadget read from it, and one collection does not draw in the others. Nothing is written, and the binding makes no request outside Cloudflare: skills.sh is browsed on the Skills page only.
 
    Skills is opt-in (the Connectors page) and an admin can turn it off, so a user may have no Skills account. Instantiating assigns it with no input (`{type: "contextLibrary"}`): for a user with no account an `optional` binding is left out and the workspace is made without it (the landing page shows it as not connected), and a binding that is not `optional` refuses the instantiation before anything is created. A blueprint exported from a workspace marks it `optional`. The binding belongs to the user who made it (`creationSpec.userId`); if that user's Skills account is later removed or an admin turns Skills off, every session of the binding refuses with "Skills is turned off for this account."
+
+### Connections every user has
+
+A gadget can also bind a connection the workspace's agent already holds: a singleton gatekeeper the deployment provides to every workspace as an ambient record (see `ensureAmbientCapsules`), such as a deployment's own Gatekeeper. Such a connection is no binding the user fills, so it is not in `bindings`; publishing records it in `BlueprintMetadata.ambientBindings` instead, as the binding name and the gatekeeper's vendor id (the lowercased suffix of its `GATEKEEPER_<VENDOR>` binding), for each permanent edge of the gadget to an ambient record. `newWorkspaceFromBlueprint` binds each, after the gadget is made, from the new workspace's own ambient record for that vendor, with nothing asked of the user (`bindAmbientConnections`). One whose owner has no account for the vendor (an admin turned it off) is left unbound, as is one whose name is not a valid binding name, so the gadget has to cope with its absence; instantiating never fails on it. The field arrives in uploaded archives too, so a malformed entry is dropped (`sanitizeAmbientBindings`). On the agent's path the tool result names each, and the agent binds the connection it holds with `setGadgetBinding`.
 
 ## Releases
 
@@ -278,6 +282,7 @@ When someone opens a blueprint link (`/blueprint/<id>`), they see the **Blueprin
 5. Clicking "Create Gadget" calls `AuthenticatedApi.newWorkspaceFromBlueprint()`, which:
    - Reads the blueprint's metadata from KV.
    - Creates a new Overseer DO and has it initialize itself via `initializeFromBlueprint`. The Overseer reads the release from R2 for itself, as the version that metadata describes, so the code is the code the bindings set up below belong to even if the blueprint is republished meanwhile. The pack never crosses an RPC.
+   - Binds the connections every user has that the blueprint names (see [Connections every user has](#connections-every-user-has)).
    - Creates gatekeepers from the user's binding assignments (pipelined for performance).
    - Returns the new Overseer stub, and the UI redirects to the new gadget.
 

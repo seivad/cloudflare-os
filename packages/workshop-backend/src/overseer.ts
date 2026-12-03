@@ -2,7 +2,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import { RpcCompatible, RpcStub, RpcTarget } from "capnweb";
 import type { ChatTimelineHead, CostLine, GadgetViewer } from "@gadgets/workshop-shared/api";
 import { skipRpcValidation, validateRpc } from "capnweb-validate";
-import { Overseer, WorkspaceMetadata, UiBundle, WorkpieceId, WorkpieceSummary, WorkpiecesSubscriber, GadgetClient, GadgetBindingInfo, GatekeeperClient, ActionLogEntry, ActionsSubscriber, ActionHistoryFilter, ActionHistoryPage, ChatGadgetPinRecord, MainlineMergeGadget, ChatCodeBase, ChatGadgetPinState, CodeChangeSubmission, CommitInfo, FileAtCommit, MAX_READ_FILES_PER_CALL, TreeNode, MergeChangesResult, AiChatMetadata, AiChatMessage, AiChatHistoryPage, AiChatSubscriber, AiChatAuthorInfo, AiModelConfig, AiToolCall, AiChatMessageBody, AgentSpawnerConfig, AGENT_SPAWNER_CONNECTION_ID, ConsoleLogSubscriber, ConsoleLogEvent, CapsuleSpecifier, CollaboratorInfo, CollaboratorRole, CollaboratorAccess, CollaboratorGrant, AffectedCollaborator, ShareLinkInfo, GatekeeperCreationSpec, ObserverConfigCallback, ObserverBindingNeed, ObserverBindingFailure, BlueprintBindingAnnotation, BlueprintBinding, BlueprintMetadata, BlueprintOutput, BlueprintMerge, ApplyBlueprintResult, GadgetUpstream, MessageFormatRef, isOutputIcon, SpawnerEnvTarget, BlueprintGadgetSummary, AiChatStreamEvent, BlueprintScreenshotUpload, BLUEPRINT_SCREENSHOT_R2_PREFIX, blueprintScreenshotUrl, ChatAttachmentHandle, ChatAttachmentRef, BoundHookInfo, PreApprovableAction, PresenceParticipant, PresenceSubscriber, SlashCommandChoice, SlashCommandRequest, validateBindingName, createOpenWorkspaceError, OPEN_WORKSPACE_ERROR_CODES, createGatekeeperError, GATEKEEPER_ERROR_CODES, resolveSiteName, modelKind } from '@gadgets/workshop-shared/api'
+import { Overseer, WorkspaceMetadata, UiBundle, WorkpieceId, WorkpieceSummary, WorkpiecesSubscriber, GadgetClient, GadgetBindingInfo, GatekeeperClient, ActionLogEntry, ActionsSubscriber, ActionHistoryFilter, ActionHistoryPage, ChatGadgetPinRecord, MainlineMergeGadget, ChatCodeBase, ChatGadgetPinState, CodeChangeSubmission, CommitInfo, FileAtCommit, MAX_READ_FILES_PER_CALL, TreeNode, MergeChangesResult, AiChatMetadata, AiChatMessage, AiChatHistoryPage, AiChatSubscriber, AiChatAuthorInfo, AiModelConfig, AiToolCall, AiChatMessageBody, AgentSpawnerConfig, AGENT_SPAWNER_CONNECTION_ID, ConsoleLogSubscriber, ConsoleLogEvent, CapsuleSpecifier, CollaboratorInfo, CollaboratorRole, CollaboratorAccess, CollaboratorGrant, AffectedCollaborator, ShareLinkInfo, GatekeeperCreationSpec, ObserverConfigCallback, ObserverBindingNeed, ObserverBindingFailure, BlueprintBindingAnnotation, BlueprintBinding, BlueprintAmbientBinding, BlueprintMetadata, BlueprintOutput, BlueprintMerge, ApplyBlueprintResult, GadgetUpstream, MessageFormatRef, isOutputIcon, SpawnerEnvTarget, BlueprintGadgetSummary, AiChatStreamEvent, BlueprintScreenshotUpload, BLUEPRINT_SCREENSHOT_R2_PREFIX, blueprintScreenshotUrl, ChatAttachmentHandle, ChatAttachmentRef, BoundHookInfo, PreApprovableAction, PresenceParticipant, PresenceSubscriber, SlashCommandChoice, SlashCommandRequest, validateBindingName, createOpenWorkspaceError, OPEN_WORKSPACE_ERROR_CODES, createGatekeeperError, GATEKEEPER_ERROR_CODES, resolveSiteName, modelKind } from '@gadgets/workshop-shared/api'
 import {
   ADMIN_ACCESS_ERROR_CODES, MAX_ADMIN_AUDIT_ARG_LENGTH, createAdminAccessError,
   type AdminAccessRecord, type AdminAutoApproval, type AdminChatAttachment, type AdminChatState,
@@ -98,7 +98,8 @@ import { ChatCacheWarmer } from "./chat-cache-warming";
 import { NO_SKILLS_ACCOUNT, SKILLS_TURNED_OFF } from "./skills-binding";
 import { ambientGatekeeperMode } from "./provisioning-policy";
 import {
-  blueprintContentKey, deleteBlueprintContent, readBlueprintRelease, sanitizeBlueprintOutput,
+  blueprintContentKey, deleteBlueprintContent, readBlueprintRelease, sanitizeAmbientBindings,
+  sanitizeBlueprintOutput,
 } from "./blueprint-archive";
 import {
   buildReleasePack, buildSnapshotRelease, encodeReleaseCommit, releaseMergeHeader,
@@ -511,6 +512,13 @@ type GadgetStorageReadLimits = {
 // Copied from normalizeText() in agent-catalog.ts, minus its length clamp
 function oneLineReason(reason: string): string {
   return reason.replace(/\p{Cc}/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+// BlueprintMetadata.ambientBindings as a field to spread into the metadata: absent when the
+// gadget binds none, as a blueprint stored before the field existed has none.
+function ambientBindingsField(bindings: Record<string, BlueprintAmbientBinding>)
+    : Pick<BlueprintMetadata, "ambientBindings"> {
+  return Object.keys(bindings).length > 0 ? {ambientBindings: bindings} : {};
 }
 
 function connectionTypeFromCreationSpec(
@@ -5677,6 +5685,7 @@ class OverseerImpl implements AgentHooks {
       lastUpdated: exportedAt,
       // Throws for a connection a blueprint cannot express, as publishing does.
       bindings: this.collectBindingMetadata(gadgetId),
+      ...ambientBindingsField(this.collectAmbientBindings(gadgetId)),
       ...(record.output ? {output: record.output} : {}),
     });
 
@@ -9901,6 +9910,52 @@ class OverseerImpl implements AgentHooks {
   // Blueprint helpers
   // =======================================================================================
 
+  // The connections every user has that the gadget binds, for BlueprintMetadata.ambientBindings:
+  // its permanent edges to the workspace's ambient records (which collectBindingMetadata leaves
+  // out), each named by its vendor, so that a workspace made from the blueprint binds its own.
+  collectAmbientBindings(gadgetId: WorkpieceId): Record<string, BlueprintAmbientBinding> {
+    let result: Record<string, BlueprintAmbientBinding> = Object.create(null);
+    for (let [name, edge] of this.visibleBindings(this.getGadgetRecord(gadgetId))) {
+      let spec = this.storage.gatekeepers.get(edge.target)?.creationSpec;
+      if (spec?.type === "ambient") result[name] = {vendorId: spec.vendorId};
+    }
+    return result;
+  }
+
+  // Bind into a gadget just made from a blueprint the connections every user has that it names
+  // (BlueprintMetadata.ambientBindings), each from this workspace's ambient record for its vendor.
+  // The records are provisioned first, as open() does. One the owner has no account for, or whose
+  // name is taken, is left unbound: the gadget must cope with its absence, as
+  // with any connection an admin can turn off. Best-effort, so instantiating never fails on it.
+  async bindAmbientConnections(gadgetId: WorkpieceId, metadata: BlueprintMetadata)
+      : Promise<void> {
+    let wanted = sanitizeAmbientBindings(metadata.ambientBindings);
+    if (!wanted) return;
+    try {
+      await this.ensureAmbientCapsules();
+    } catch (err) {
+      this.logger.error("failed to provision ambient capsules for a blueprint's bindings", {
+        event: "blueprint.ambient_bindings.provision.failed", error: err,
+      });
+    }
+    let byVendor = new Map<string, WorkpieceId>();
+    for (let gk of this.storage.gatekeepers.list()) {
+      if (gk.creationSpec?.type === "ambient") byVendor.set(gk.creationSpec.vendorId, gk.id);
+    }
+    for (let [name, {vendorId}] of Object.entries(wanted)) {
+      let target = byVendor.get(vendorId);
+      // A name the blueprint's own bindings also use is theirs: only a hand-made archive has both.
+      if (target === undefined || Object.hasOwn(metadata.bindings, name)) continue;
+      try {
+        this.bindWorkpiece(gadgetId, name, target);
+      } catch (err) {
+        this.logger.warn("left a blueprint's ambient binding unbound", {
+          event: "blueprint.ambient_binding.skipped", vendorId, error: err,
+        });
+      }
+    }
+  }
+
   // Collect binding metadata from the given gadget's binding edges for blueprint creation/update.
   collectBindingMetadata(gadgetId: WorkpieceId): Record<string, BlueprintBinding> {
     let bindings: Record<string, BlueprintBinding> = {};
@@ -11570,6 +11625,14 @@ class OverseerImpl implements AgentHooks {
     lines.push("", Object.keys(bindings).length === 0
         ? `The blueprint requires no bindings.`
         : formatMissingBlueprintBindings(bindings, `the new gadget`));
+    let ambient = sanitizeAmbientBindings(kvRecord.metadata.ambientBindings);
+    if (ambient) {
+      lines.push("", `It also uses connections every user has, which you hold in this chat: ` +
+          `bind each into the new gadget with setGadgetBinding, under the name given: ` +
+          Object.entries(ambient)
+              .map(([name, {vendorId}]) => `${name} (the ${vendorId} gatekeeper's connection)`)
+              .join(", ") + `.`);
+    }
 
     // What the creation is recorded as. The new gadget's files are the release's exactly, with
     // nothing to merge them against.
@@ -12990,6 +13053,10 @@ export class OverseerDurableObject extends DurableObject<Cloudflare.Env> {
       record.output = output;
     }
     this.impl.storage.gadgets.put(record);
+
+    // The connections every user has that the blueprint names need no assignment: bind this
+    // workspace's own.
+    await this.impl.bindAmbientConnections(gadgetId, metadata);
 
     // Mark gadget as non-provisional (it has code, so it should appear in the gadget list).
     // (A write, so deliberately not retried -- a reset can't distinguish "never applied" from
@@ -14752,6 +14819,9 @@ class OverseerClientInterface extends RpcTarget implements Overseer {
       // written before multi-gadget support carry no gadgetId; they export the default gadget.
       let gadgetId = this.impl.resolveGadgetId(record.gadgetId);
       record.metadata.bindings = this.impl.collectBindingMetadata(gadgetId);
+      delete record.metadata.ambientBindings;
+      Object.assign(record.metadata,
+          ambientBindingsField(this.impl.collectAmbientBindings(gadgetId)));
       if (options.updateCode) {
         let commitId = this.impl.assertPublishableCommit(
             this.impl.getGadgetRecord(gadgetId).commitId);
@@ -15899,6 +15969,7 @@ class GadgetClientImpl extends RpcTarget implements GadgetClient {
       version: 0,  // counts releases; the first is minted below
       lastUpdated: now,
       bindings,
+      ...ambientBindingsField(this.impl.collectAmbientBindings(this.id)),
     };
 
     // Republishing preserves the format: a blueprint made from a Document still produces

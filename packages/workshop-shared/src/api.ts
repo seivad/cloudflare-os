@@ -7751,6 +7751,22 @@ export type BlueprintMetadata = {
 
   /** Key = binding name. */
   bindings: Record<string, BlueprintBinding>;
+
+  /**
+   * Connections every user already has that the gadget binds: a singleton gatekeeper the
+   * deployment provides to each workspace as an ambient record (the agent's chat binding of it),
+   * such as a deployment's own Gatekeeper. Key = binding name; `vendorId` names the gatekeeper.
+   * They take no assignment: creating a workspace from the blueprint binds each from that
+   * workspace's own ambient record for the vendor, and leaves out one whose owner has no account
+   * for it (an admin turned it off). Kept apart from `bindings` so that nothing asks the user
+   * to fill them. Untrusted on read (see sanitizeAmbientBindings).
+   */
+  ambientBindings?: Record<string, BlueprintAmbientBinding>;
+};
+
+/** A connection every user already has, named by a blueprint (BlueprintMetadata.ambientBindings). */
+export type BlueprintAmbientBinding = {
+  vendorId: string;
 };
 
 /** Public view (returned by PublicApi.getBlueprint). */

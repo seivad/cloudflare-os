@@ -59,6 +59,30 @@ export function sanitizeBlueprintOutput(output: unknown): BlueprintOutput | unde
   return {id: cleanId, noun: cleanNoun, plural: cleanPlural, icon};
 }
 
+// The most connections every user has that one blueprint may name, and the shapes of a binding
+// name and a vendor id (the lowercased suffix of a GATEKEEPER_<VENDOR> binding).
+const MAX_AMBIENT_BINDINGS = 16;
+const AMBIENT_BINDING_NAME = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;
+const AMBIENT_VENDOR_ID = /^[a-z0-9_]{1,64}$/;
+
+/**
+ * A blueprint's ambient bindings (BlueprintMetadata.ambientBindings), keeping only well-formed
+ * entries: a binding name an identifier, a vendor id of the GATEKEEPER_ suffix's shape. Like the
+ * output format, it arrives from uploaded archives, so a malformed entry is dropped rather than
+ * refusing the blueprint; bindWorkpiece checks the name again when it binds one.
+ */
+export function sanitizeAmbientBindings(value: unknown): BlueprintMetadata["ambientBindings"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  let result: NonNullable<BlueprintMetadata["ambientBindings"]> = Object.create(null);
+  for (let [name, binding] of Object.entries(value).slice(0, MAX_AMBIENT_BINDINGS)) {
+    let vendorId = (binding as {vendorId?: unknown} | null)?.vendorId;
+    if (!AMBIENT_BINDING_NAME.test(name) || typeof vendorId !== "string" ||
+        !AMBIENT_VENDOR_ID.test(vendorId)) continue;
+    result[name] = {vendorId};
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
 type BlueprintContentEnv = Pick<Cloudflare.Env, 'BLUEPRINT_CONTENT'>;
 
 /** The BLUEPRINT_CONTENT key of the content that `metadata` describes. */
