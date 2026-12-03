@@ -9913,13 +9913,14 @@ class OverseerImpl implements AgentHooks {
   // The connections every user has that the gadget binds, for BlueprintMetadata.ambientBindings:
   // its permanent edges to the workspace's ambient records (which collectBindingMetadata leaves
   // out), each named by its vendor, so that a workspace made from the blueprint binds its own.
+  // A plain object (fromEntries defines a "__proto__" key as its own), since the metadata crosses
+  // RPC to the owner's user DO, which cannot serialize a null-prototype one.
   collectAmbientBindings(gadgetId: WorkpieceId): Record<string, BlueprintAmbientBinding> {
-    let result: Record<string, BlueprintAmbientBinding> = Object.create(null);
-    for (let [name, edge] of this.visibleBindings(this.getGadgetRecord(gadgetId))) {
-      let spec = this.storage.gatekeepers.get(edge.target)?.creationSpec;
-      if (spec?.type === "ambient") result[name] = {vendorId: spec.vendorId};
-    }
-    return result;
+    return Object.fromEntries(this.visibleBindings(this.getGadgetRecord(gadgetId)).flatMap(
+        ([name, edge]): [string, BlueprintAmbientBinding][] => {
+          let spec = this.storage.gatekeepers.get(edge.target)?.creationSpec;
+          return spec?.type === "ambient" ? [[name, {vendorId: spec.vendorId}]] : [];
+        }));
   }
 
   // Bind into a gadget just made from a blueprint the connections every user has that it names

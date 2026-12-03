@@ -598,6 +598,9 @@ describe("instantiating a blueprint", () => {
       ambient(impl, 7, "custom");
       let [record] = [...impl.storage.gadgets.list()];
       impl.storage.gadgets.put({ ...record, bindings: { MEDIA: { target: 7 } } });
+      // A plain object: the metadata crosses RPC to the owner's user DO (faked here), which
+      // refuses to serialize a null-prototype one.
+      expect(Object.getPrototypeOf(impl.collectAmbientBindings(1))).toBe(Object.prototype);
       blueprintId = (await createBlueprint(client)).id;
     });
     // Published as a connection to name, not one for the user to fill.

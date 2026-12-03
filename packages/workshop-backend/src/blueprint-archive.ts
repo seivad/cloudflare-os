@@ -73,14 +73,15 @@ const AMBIENT_VENDOR_ID = /^[a-z0-9_]{1,64}$/;
  */
 export function sanitizeAmbientBindings(value: unknown): BlueprintMetadata["ambientBindings"] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  let result: NonNullable<BlueprintMetadata["ambientBindings"]> = Object.create(null);
-  for (let [name, binding] of Object.entries(value).slice(0, MAX_AMBIENT_BINDINGS)) {
-    let vendorId = (binding as {vendorId?: unknown} | null)?.vendorId;
-    if (!AMBIENT_BINDING_NAME.test(name) || typeof vendorId !== "string" ||
-        !AMBIENT_VENDOR_ID.test(vendorId)) continue;
-    result[name] = {vendorId};
-  }
-  return Object.keys(result).length > 0 ? result : undefined;
+  // fromEntries, not assignment, so a "__proto__" name is an own key; and a plain object, which
+  // RPC can carry where a null-prototype one cannot.
+  let entries = Object.entries(value).slice(0, MAX_AMBIENT_BINDINGS).flatMap(
+      ([name, binding]): [string, {vendorId: string}][] => {
+        let vendorId = (binding as {vendorId?: unknown} | null)?.vendorId;
+        return AMBIENT_BINDING_NAME.test(name) && typeof vendorId === "string" &&
+            AMBIENT_VENDOR_ID.test(vendorId) ? [[name, {vendorId}]] : [];
+      });
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 type BlueprintContentEnv = Pick<Cloudflare.Env, 'BLUEPRINT_CONTENT'>;
