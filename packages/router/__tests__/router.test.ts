@@ -66,6 +66,58 @@ describe('router fetch', () => {
     expect(await route(env, '/gatekeeper/googles')).toBe('assets');
   });
 
+  it('answers 404 for a gatekeeper that has no fetch handler', async () => {
+    const noFetch = {
+      fetch: async () => { throw new Error('Entrypoint class does not define a fetch() function.'); },
+    } as unknown as Fetcher;
+    const env = makeEnv({ ASSETS: stubFetcher('assets'), GATEKEEPER_SCHEDULER: noFetch });
+    const res = await router.fetch!(
+        new Request('https://example.com/gatekeeper/scheduler/'), env, {} as ExecutionContext);
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('Not Found');
+  });
+
+  it('answers 404 for the error page wrangler dev makes of a missing fetch handler', async () => {
+    const errorPage = {
+      fetch: async () => new Response('Error: Entrypoint class does not define a fetch() function.', {
+        status: 500, headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      }),
+    } as unknown as Fetcher;
+    const other500 = {
+      fetch: async () => new Response('Error: something else', {
+        status: 500, headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      }),
+    } as unknown as Fetcher;
+    const env = makeEnv({
+      ASSETS: stubFetcher('assets'), GATEKEEPER_WEBSEARCH: errorPage, GATEKEEPER_GOOGLE: other500,
+    });
+    const missing = await router.fetch!(
+        new Request('https://example.com/gatekeeper/websearch'), env, {} as ExecutionContext);
+    expect(missing.status).toBe(404);
+    const asJson = {
+      fetch: async () => Response.json(
+          { name: 'Error', message: 'Entrypoint class does not define a fetch() function.' },
+          { status: 500 }),
+    } as unknown as Fetcher;
+    const json = await router.fetch!(new Request('https://example.com/gatekeeper/scheduler/'),
+        makeEnv({ ASSETS: stubFetcher('assets'), GATEKEEPER_SCHEDULER: asJson }), {} as ExecutionContext);
+    expect(json.status).toBe(404);
+    const failed = await router.fetch!(
+        new Request('https://example.com/gatekeeper/google'), env, {} as ExecutionContext);
+    expect(failed.status).toBe(500);
+    expect(await failed.text()).toBe('Error: something else');
+  });
+
+  it('lets any other gatekeeper failure through', async () => {
+    const broken = {
+      fetch: async () => { throw new Error('upstream exploded'); },
+    } as unknown as Fetcher;
+    const env = makeEnv({ ASSETS: stubFetcher('assets'), GATEKEEPER_GOOGLE: broken });
+    await expect(router.fetch!(
+        new Request('https://example.com/gatekeeper/google/oauth'), env, {} as ExecutionContext))
+        .rejects.toThrow('upstream exploded');
+  });
+
   it('serves everything else from ASSETS when the binding is present', async () => {
     const env = makeEnv({ ASSETS: stubFetcher('assets') });
     expect(await route(env, '/')).toBe('assets');

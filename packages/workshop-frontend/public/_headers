@@ -1,0 +1,12 @@
+# Response headers for the static frontend (Workers static assets read this file; it is not
+# served). Responses a Worker makes (/api, /gatekeeper/*, /blueprint-screenshot) set their own.
+#
+# The app is never meant to be framed by another site, and frames only srcdoc documents itself
+# (the meta CSP in index.html). Camera and microphone stay available: live calls and voice use
+# them, so there is no Permissions-Policy here.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Content-Security-Policy: frame-ancestors 'self'
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000

@@ -35,6 +35,16 @@ export interface Env {
  */
 const ROUTER_VERSION_HEADER = "Cloudflare-OS-Router-Version";
 
+/**
+ * What workerd throws when a service binding's entrypoint is asked to `fetch` and defines none. A
+ * runtime string nothing pins: should it drift, such a path goes back to failing as an uncaught
+ * exception, as any other failure of a Gatekeeper's still does.
+ */
+const NO_FETCH_HANDLER = /does not define a fetch\(\) function|Handler does not export a fetch\(\) function/;
+
+/** The content types `wrangler dev` gives the 500 it makes of a Worker's uncaught exception. */
+const DEV_ERROR_TYPE = /^(?:text\/plain|application\/json)\b/;
+
 /** Forwards `req` to the backend, stamped with this router's version tag. */
 function forwardToBackend(req: Request, env: Env): Promise<Response> {
   const tag = env.CF_VERSION_METADATA?.tag;
@@ -52,7 +62,24 @@ export default {
       const suffix = key.slice("GATEKEEPER_".length).toLowerCase().replaceAll("_", "-");
       const prefix = `/gatekeeper/${suffix}`;
       if (url.pathname === prefix || url.pathname.startsWith(prefix + "/")) {
-        return (env[key] as Fetcher).fetch(req);
+        // A Gatekeeper that serves no pages has no fetch handler (it is reached over RPC alone),
+        // and calling one fails. Its path is public, so that is a 404 like any other path nothing
+        // serves, not an uncaught exception. The failure arrives thrown, or under `wrangler dev`
+        // as the 500 it makes of the error, a JSON or plain text body that carries the message.
+        let res: Response;
+        try {
+          res = await (env[key] as Fetcher).fetch(req);
+        } catch (err) {
+          if (err instanceof Error && NO_FETCH_HANDLER.test(err.message)) {
+            return new Response("Not Found", { status: 404 });
+          }
+          throw err;
+        }
+        if (res.status === 500 && DEV_ERROR_TYPE.test(res.headers.get("Content-Type") ?? "") &&
+            NO_FETCH_HANDLER.test((await res.clone().text()).slice(0, 2000))) {
+          return new Response("Not Found", { status: 404 });
+        }
+        return res;
       }
     }
 
