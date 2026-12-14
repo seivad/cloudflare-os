@@ -271,6 +271,20 @@ describe("skill bundles", () => {
       .rejects.toThrow("Only public GitHub repositories can be imported, and cloudflare/nothing is private or does not exist.");
   });
 
+  it("refuses a repository whose archive lists more entries than it will index", async () => {
+    let files = [
+      { path: "skills/x/SKILL.md", body: manifest("x") },
+      { path: "skills/x/a.md", body: "a" },
+      { path: "skills/x/b.md", body: "b" },
+      { path: "skills/x/c.md", body: "c" },
+    ];
+    let { directory } = await client(files, { limits: { maxArchiveEntries: 3 } });
+    await expect(directory.resolve("cloudflare/skills", "x"))
+      .rejects.toThrow("This repository has too many files to import from.");
+    let roomy = await client(files, { limits: { maxArchiveEntries: 100 } });
+    expect((await roomy.directory.resolve("cloudflare/skills", "x")).files).toHaveLength(4);
+  });
+
   it("rejects an archive that is not a repository archive", async () => {
     let fake = fakeFetch({ [codeloadUrl("cloudflare/skills")]: () => new Response("<html>nope</html>") });
     await expect(new SkillDirectoryClient({ fetch: fake.fetch }).resolve("cloudflare/skills", "x"))

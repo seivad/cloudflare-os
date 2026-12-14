@@ -18,12 +18,19 @@ export type BundleLimits = {
   maxFileBytes: number;
   /** Most bytes one skill may import in total. */
   maxTotalBytes: number;
+  /**
+   * Most entries a repository's archive may list. Every entry is kept while the archive is
+   * indexed, so without a bound an archive of very many empty files, which is small on the wire
+   * and under the expanded-size limit, would hold the Worker's memory.
+   */
+  maxArchiveEntries: number;
 };
 
 export const DEFAULT_BUNDLE_LIMITS: BundleLimits = {
   maxFiles: 200,
   maxFileBytes: 1024 * 1024,
   maxTotalBytes: 5 * 1024 * 1024,
+  maxArchiveEntries: 100_000,
 };
 
 /** One file a skill bundle imports. */
@@ -145,6 +152,9 @@ async function indexArchive(stream: ReadableStream<Uint8Array>, skillId: string,
     onEntry(entry) {
       let path = paths.relative(entry.path, entry.type);
       if (path === null) return null;
+      if (index.entries.length >= limits.maxArchiveEntries) {
+        throw new SkillDirectoryError("This repository has too many files to import from.");
+      }
       relativePaths.set(entry.path, path);
       index.entries.push({ path, type: entry.type, size: entry.size });
       if (entry.type !== "file") return null;
