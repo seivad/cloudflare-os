@@ -1,7 +1,7 @@
 import { useKumoToastManager } from '@cloudflare/kumo'
 import { useAuthenticatedApi } from './AuthContext'
 import { useState, useEffect, useRef } from 'react'
-import { AiChatAuthorInfo, validateCommitEmail } from '@gadgets/workshop-shared/api'
+import { AiChatAuthorInfo, passwordProblem, validateCommitEmail } from '@gadgets/workshop-shared/api'
 import { hashPassword } from './passwordHash'
 import { CF_ACCESS_MODE } from './useAuth'
 import { User, Pencil, Check, X, Lock, Camera, Copy, Eye, EyeSlash } from '@phosphor-icons/react'
@@ -317,8 +317,9 @@ export default function SettingsPage() {
   const handleChangePassword = async () => {
     if (!userInfo) return
     if (!currentPassword || !newPassword || !confirmPassword) return
-    if (newPassword.length < 8) {
-      setPasswordError('Password must be at least 8 characters')
+    const problem = passwordProblem(newPassword)
+    if (problem) {
+      setPasswordError(`New password: ${problem.charAt(0).toLowerCase()}${problem.slice(1)}`)
       return
     }
     if (newPassword !== confirmPassword) {
@@ -514,7 +515,7 @@ export default function SettingsPage() {
                   value={newPassword}
                   onChange={setNewPassword}
                   placeholder="Enter new password"
-                  description="Must be at least 8 characters"
+                  description="At least 8 characters, with a letter, a number and a special character"
                   autoComplete="new-password"
                 />
 

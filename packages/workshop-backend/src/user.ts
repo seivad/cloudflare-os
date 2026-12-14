@@ -77,6 +77,18 @@ const VOICE_COST_SKIPPED: Record<Extract<VoiceCostOutcome, {skipped: unknown}>["
 /** Server-enforced lifetime of a Workshop session issued to a native device. */
 export const DEVICE_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60_000;
 
+/** How long a browser session lasts after its last use. */
+export const SESSION_IDLE_MS = 30 * 24 * 60 * 60_000;
+
+/** Wrong passwords in a row that cost nothing but the try. */
+export const PASSWORD_FREE_FAILURES = 5;
+/** The wait after the first wrong password past those, doubling with each further one. */
+export const PASSWORD_FIRST_WAIT_MS = 30_000;
+/** The longest such wait. */
+export const PASSWORD_MAX_WAIT_MS = 15 * 60_000;
+/** After this long without a wrong password, earlier ones no longer count. */
+export const PASSWORD_FAILURES_FORGOTTEN_MS = 60 * 60_000;
+
 /**
  * A workspace's update about one chat, sent to `messageArrived()`. It may cover several changes
  * made since the last update. It carries the chat's current state rather than a diff, so receiving
@@ -493,7 +505,12 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
         });
   }
 
-  async authenticate(token: string): Promise<void> {
+  /**
+   * Checks a session token, and returns its id (what revokeSession() takes). A browser session's
+   * expiry moves forward here, at most once per half of SESSION_IDLE_MS so that authenticating
+   * seldom writes.
+   */
+  async authenticate(token: string): Promise<string> {
     let tokenBytes: Uint8Array;
     try {
       tokenBytes = Uint8Array.fromBase64(token);
@@ -517,7 +534,18 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     if (session.pendingUntil) {
       throw createAuthError(AUTH_ERROR_CODES.invalidSessionToken);
     }
+    if (!session.expiresAt ||
+        (session.idle && session.expiresAt.getTime() - now < SESSION_IDLE_MS / 2)) {
+      this.storage.sessions.put({ ...session, expiresAt: new Date(now + SESSION_IDLE_MS), idle: true });
+      await this.#armExpirySweep();
+    }
     this.#syncDirectory(true);
+    return tokenId;
+  }
+
+  /** Ends one session: its token stops authenticating. Does nothing for an id that names none. */
+  async revokeSession(tokenId: string): Promise<void> {
+    this.storage.sessions.delete(tokenId);
   }
 
   /**
@@ -544,10 +572,53 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     return isNew;
   }
 
-  async #newSessionToken(options: { expiresAt?: Date; pendingUntil?: Date } = {}): Promise<string> {
+  /**
+   * Makes a browser session, which ends SESSION_IDLE_MS after its last use (see authenticate()),
+   * and returns its secret.
+   */
+  async #newSessionToken(): Promise<string> {
     let { secret, hash: tokenId } = await newSecretToken();
-    this.storage.sessions.put({ tokenId, created: new Date(), ...options });
+    let now = Date.now();
+    this.storage.sessions.put({
+      tokenId, created: new Date(now), expiresAt: new Date(now + SESSION_IDLE_MS), idle: true,
+    });
+    await this.#armExpirySweep();
     return secret.toBase64();
+  }
+
+  /**
+   * Whether `passwordHash` is the account's password, counting wrong ones: after
+   * PASSWORD_FREE_FAILURES in a row, each further wrong one makes the caller wait, from
+   * PASSWORD_FIRST_WAIT_MS doubling to PASSWORD_MAX_WAIT_MS, and an attempt made during the wait is
+   * refused untested, right or wrong. Guessing online is therefore a few tries an hour, whatever
+   * the client's argon2id costs it. A right password, or PASSWORD_FAILURES_FORGOTTEN_MS without a
+   * wrong one, clears the count.
+   *
+   * The wait can be used to keep an account's owner out by guessing wrongly on purpose; it is short
+   * enough to sit out, and their open sessions keep working. An account with no password is never
+   * counted, so that guessing at names that do not exist writes nothing.
+   */
+  async #checkPassword(passwordHash: Uint8Array, actualHashHash: Uint8Array): Promise<boolean> {
+    let now = Date.now();
+    let throttle = this.storage.passwordThrottle.get();
+    if (throttle.retryAt > now) {
+      let seconds = Math.ceil((throttle.retryAt - now) / 1000);
+      let wait = seconds >= 90 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} seconds`;
+      throw new Error(`Too many wrong passwords. Try again in ${wait}.`);
+    }
+
+    let passwordHashHash = new Uint8Array(await crypto.subtle.digest('SHA-256', passwordHash));
+    if (bytesEqual(passwordHashHash, actualHashHash)) {
+      if (throttle.failures) this.storage.passwordThrottle.put({ failures: 0, lastAt: 0, retryAt: 0 });
+      return true;
+    }
+
+    let failures = now - throttle.lastAt > PASSWORD_FAILURES_FORGOTTEN_MS ? 1 : throttle.failures + 1;
+    let over = failures - PASSWORD_FREE_FAILURES;
+    let retryAt = over < 0 ? 0
+        : now + Math.min(PASSWORD_MAX_WAIT_MS, PASSWORD_FIRST_WAIT_MS * 2 ** Math.min(over, 16));
+    this.storage.passwordThrottle.put({ failures, lastAt: now, retryAt });
+    return false;
   }
 
   /**
@@ -651,15 +722,17 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     return pending.handoff;
   }
 
+  /**
+   * A new session's secret for the right password, null for a wrong one or an account without a
+   * password. Throws while wrong passwords are being waited out (see #checkPassword()).
+   */
   async login(passwordHash: Uint8Array): Promise<string | null> {
-    let passwordHashHash = new Uint8Array(await crypto.subtle.digest('SHA-256', passwordHash));
-
     let actualHashHash = this.storage.passwordHashHash.get();
     if (!actualHashHash) {
       return null;
     }
 
-    if (!bytesEqual(passwordHashHash, actualHashHash)) {
+    if (!await this.#checkPassword(passwordHash, actualHashHash)) {
       return null;
     }
 
@@ -1369,19 +1442,27 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
     }
   }
 
-  async changePassword(oldHash: Uint8Array, newHash: Uint8Array): Promise<void> {
+  /**
+   * Changes the password, and ends every session but `keepTokenId`'s: whoever else held one may
+   * be why the password is being changed. A wrong old password counts as a wrong sign-in does (see
+   * #checkPassword()), so that a stolen session cannot be used to guess the password quickly.
+   */
+  async changePassword(oldHash: Uint8Array, newHash: Uint8Array, keepTokenId?: string)
+      : Promise<void> {
     let actualHashHash = this.storage.passwordHashHash.get();
     if (!actualHashHash) {
       throw new Error("This account does not use password login.");
     }
 
-    let oldHashHash = new Uint8Array(await crypto.subtle.digest('SHA-256', oldHash));
-    if (!bytesEqual(oldHashHash, actualHashHash)) {
+    if (!await this.#checkPassword(oldHash, actualHashHash)) {
       throw new Error("Incorrect password.");
     }
 
     let newHashHash = new Uint8Array(await crypto.subtle.digest('SHA-256', newHash));
     this.storage.passwordHashHash.put(newHashHash);
+    for (let session of Array.from(this.storage.sessions.list())) {
+      if (session.tokenId !== keepTokenId) this.storage.sessions.delete(session.tokenId);
+    }
   }
 
   async whoami(): Promise<AiChatAuthorInfo> {

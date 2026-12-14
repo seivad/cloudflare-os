@@ -34,6 +34,35 @@ export const SERVICE_SALT = new Uint8Array([
   0xd9, 0x4e, 0x54, 0x1d, 0x29, 0xc1, 0x03, 0x74, 0x73, 0x7e, 0xb3, 0xe3, 0x34, 0x6d, 0x8f, 0x21
 ]);
 
+/** The fewest characters a password may have. */
+export const PASSWORD_MIN_LENGTH = 8;
+
+/**
+ * What is wrong with `password` as a new password, as a sentence to show the person choosing it,
+ * or undefined if nothing is: it must have at least PASSWORD_MIN_LENGTH characters, among them a
+ * letter, a number and a character that is neither (a space does not count as one).
+ *
+ * A client checks this before it hashes a password for `PublicApi.createAccount()` or as
+ * `AuthenticatedApi.changePassword()`'s new one. Only a client can: the server is given the hash
+ * and never the password. So the rule protects a person from choosing a weak password by mistake,
+ * through any client that calls this; someone who writes their own client can give their own
+ * account any password, and what protects that account then is the wait `PublicApi.login()`
+ * imposes after wrong passwords. It is not checked on sign-in, so that a password chosen under an
+ * older rule still signs in.
+ */
+export function passwordProblem(password: string): string | undefined {
+  if ([...password].length < PASSWORD_MIN_LENGTH) {
+    return `Must be at least ${PASSWORD_MIN_LENGTH} characters`;
+  }
+  let missing: string[] = [];
+  if (!/\p{L}/u.test(password)) missing.push("a letter");
+  if (!/\p{N}/u.test(password)) missing.push("a number");
+  if (!/[^\p{L}\p{N}\s]/u.test(password)) missing.push("a special character");
+  if (missing.length === 0) return undefined;
+  let last = missing.pop()!;
+  return `Must include ${missing.length ? `${missing.join(", ")} and ${last}` : last}`;
+}
+
 /**
  * How a connect, reconnect, ensure-resources or sign-in flow starts, as returned by
  * `AuthenticatedApi.connectAccount()` and its siblings. `url` is the gatekeeper's flow URL, which
@@ -117,7 +146,9 @@ export interface PublicApi extends RpcTarget {
    *
    * Returns a token to store in local storage and pass to `authenticate()` in the future.
    *
-   * Returns null if login failed (no such user or wrong password).
+   * Returns null if login failed (no such user or wrong password). After several wrong passwords
+   * in a row for one account, further attempts on it are refused for a while, with an error saying
+   * how long: 30 seconds at first, doubling to 15 minutes.
    *
    * `passwordHash` is derived from the user's password as follows:
    *
@@ -146,7 +177,9 @@ export interface PublicApi extends RpcTarget {
    *
    * Returns null if the username already exists. (Other kinds of errors may throw exceptions.)
    *
-   * See login() (above) for an explanation of the password hashing algorithm.
+   * See login() (above) for an explanation of the password hashing algorithm. The server never
+   * sees the password, so it cannot hold it to a rule: the client must, with `passwordProblem()`,
+   * before it hashes one.
    *
    * This API may be disabled when the server uses SSO for authentication.
    */
@@ -807,11 +840,25 @@ export interface AuthenticatedApi extends RpcTarget {
   searchUsers(query: string, excludeIds: string[]): Promise<UserDirectoryRecord[]>;
 
   /**
-   * Change the user's password, if using password-based authentication.
+   * Change the user's password, if using password-based authentication. Every other session of
+   * the account ends: only the one this connection authenticated with keeps working.
    *
-   * See `PublicApi.login()` for an explanation of the hashing algorithm.
+   * A wrong `oldHash` counts as a wrong sign-in does, and after several in a row the call is
+   * refused for a while (see `PublicApi.login()`).
+   *
+   * See `PublicApi.login()` for an explanation of the hashing algorithm, and `passwordProblem()`
+   * for the rule a client must hold the new password to before hashing it.
    */
   changePassword(oldHash: Uint8Array, newHash: Uint8Array): Promise<void>;
+
+  /**
+   * Sign out: the session token this connection authenticated with no longer authenticates, on
+   * this browser or device or any other that has it. The account's other sessions carry on. A
+   * connection already open keeps what it holds until it closes, this one included, so the client
+   * drops its own. Does nothing on a connection authenticated by Cloudflare Access, which holds no
+   * token.
+   */
+  logout(): Promise<void>;
 
   /**
    * Whether this account has a password set. False for accounts created via an OAuth provider, in

@@ -1,7 +1,7 @@
 import { useState, FormEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { RpcStub } from "capnweb";
-import { PublicApi } from "@gadgets/workshop-shared/api";
+import { PublicApi, passwordProblem } from "@gadgets/workshop-shared/api";
 import { Hexagon } from "@phosphor-icons/react";
 import { Input, Button, Banner, Loader } from "@cloudflare/kumo";
 import { hashPassword } from "./passwordHash";
@@ -40,10 +40,7 @@ export default function SignupPage({ rpcStub }: SignupPageProps) {
       ? "Letters, numbers, underscores, and hyphens only"
       : undefined;
 
-  const passwordError =
-    password && password.length < 8
-      ? "Must be at least 8 characters"
-      : undefined;
+  const passwordError = password ? passwordProblem(password) : undefined;
 
   const confirmError =
     confirmPassword && confirmPassword !== password
@@ -179,6 +176,7 @@ export default function SignupPage({ rpcStub }: SignupPageProps) {
                 autoComplete="new-password"
                 disabled={loading}
                 placeholder="••••••••"
+                description="At least 8 characters, with a letter, a number and a special character"
                 error={passwordError}
               />
 

@@ -310,7 +310,7 @@ test("`call` invokes a method by name on an untyped capability, arguments as JSO
 });
 
 test("--dry-run prints the chain without connecting, spawning or hashing, and no secret", async (t) => {
-  const password = harness(t, { env: { CFOS_API_PASSWORD: "hunter2" } });
+  const password = harness(t, { env: { CFOS_API_PASSWORD: "hunter2!" } });
   assert.equal(await password.api("--username", "alice", "open-notebook", "n", "subscribe", "--since", "2026-01-01T00:00:00Z", "--dry-run"), 0);
   assert.deepEqual(password.json, [{
     url: "wss://os.example.com/api",
@@ -640,11 +640,11 @@ test("a token after a chain-ending result, or an unknown command, is a usage err
 });
 
 test("create-account makes a password account on PublicApi, which --username then signs in as", async (t) => {
-  const h = harness(t, { env: { CFOS_API_PASSWORD: "hunter2" } });
+  const h = harness(t, { env: { CFOS_API_PASSWORD: "hunter2!" } });
   const dev = ["--url", "http://localhost:8787"];
   assert.equal(await h.api("create-account", "alice", "--display-name", "Alice A", ...dev), 0);
   assert.deepEqual(h.json, [{ username: "alice", displayName: "Alice A" }]);
-  const hash = Buffer.from(await passwordHash("alice", "hunter2", table.constants.SERVICE_SALT)).toString("hex");
+  const hash = Buffer.from(await passwordHash("alice", "hunter2!", table.constants.SERVICE_SALT)).toString("hex");
   assert.deepEqual(callsOf(h.log, "createAccount"), [["alice", "Alice A", hash]]);
   // No sign-in, nor an Access token for a dev server; and the session is closed.
   assert.deepEqual(callsOf(h.log, "authenticate"), []);
@@ -671,7 +671,7 @@ test("create-account makes a password account on PublicApi, which --username the
 });
 
 test("create-account surfaces a refusal, needs CFOS_API_PASSWORD, and --dry-run prints no secret", async (t) => {
-  const closed = harness(t, { env: { CFOS_API_PASSWORD: "hunter2" }, options: { signupsClosed: true } });
+  const closed = harness(t, { env: { CFOS_API_PASSWORD: "hunter2!" }, options: { signupsClosed: true } });
   await assert.rejects(closed.api("create-account", "alice", "--url", "http://localhost:8787"),
     /^Error: could not create the account alice: New signups are currently disabled on this deployment\.$/);
 
@@ -680,7 +680,7 @@ test("create-account surfaces a refusal, needs CFOS_API_PASSWORD, and --dry-run 
     (error: Error) => error instanceof UsageError && /reads the secret from CFOS_API_PASSWORD, which is not set/.test(error.message));
   assert.equal(unset.server.opened, 0);
 
-  const dry = harness(t, { env: { CFOS_API_PASSWORD: "hunter2" } });
+  const dry = harness(t, { env: { CFOS_API_PASSWORD: "hunter2!" } });
   assert.equal(await dry.api("create-account", "alice", "--dry-run"), 0);
   assert.deepEqual(dry.json, [{
     url: "wss://os.example.com/api",
@@ -698,7 +698,7 @@ test("create-account surfaces a refusal, needs CFOS_API_PASSWORD, and --dry-run 
 });
 
 test("create-account on an https:// instance not behind Access connects with --auth token, needing no CFOS_API_TOKEN", async (t) => {
-  const h = harness(t, { env: { CFOS_API_PASSWORD: "hunter2" } });
+  const h = harness(t, { env: { CFOS_API_PASSWORD: "hunter2!" } });
   const staging = ["--url", "https://staging.example.com", "--auth", "token"];
   assert.equal(await h.api("create-account", "alice", ...staging, "--dry-run"), 0);
   assert.deepEqual((h.json.at(-1) as { auth: unknown }).auth, { mode: "token" });

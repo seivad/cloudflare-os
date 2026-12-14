@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { table } from "../generated/commands.ts";
-import { accountHash, createAccount, createAccountHelp, parseCreateAccount } from "./create-account.ts";
+import { accountHash, createAccount, createAccountHelp, parseCreateAccount, passwordProblem } from "./create-account.ts";
 import { UsageError } from "./output.ts";
 import { passwordHash, type Session } from "./session.ts";
 
@@ -75,8 +75,23 @@ test("--timeout fails a create-account that has not finished in time, and still 
 });
 
 test("the password is CFOS_API_PASSWORD, hashed as sign-in hashes it; unset, the failure names it", async () => {
-  assert.deepEqual(await accountHash("bob", { CFOS_API_PASSWORD: "hunter2" }, SALT), await passwordHash("bob", "hunter2", SALT));
+  assert.deepEqual(await accountHash("bob", { CFOS_API_PASSWORD: "hunter2!" }, SALT), await passwordHash("bob", "hunter2!", SALT));
   await assert.rejects(accountHash("bob", {}, SALT), /^Error: create-account reads the secret from CFOS_API_PASSWORD, which is not set/);
+});
+
+test("a new account's password needs 8 characters with a letter, a number and a special character", async () => {
+  assert.equal(passwordProblem("hunter2!"), undefined);
+  assert.equal(passwordProblem("pässwörd 9 ?"), undefined);
+  assert.equal(passwordProblem(""), "must be at least 8 characters");
+  assert.equal(passwordProblem("a1!"), "must be at least 8 characters");
+  assert.equal(passwordProblem("abcdefgh"), "must include a number and a special character");
+  assert.equal(passwordProblem("12345678"), "must include a letter and a special character");
+  assert.equal(passwordProblem("abcdefg1"), "must include a special character");
+  assert.equal(passwordProblem("abcdef 12"), "must include a special character");
+  assert.equal(passwordProblem("!!!!!!!!"), "must include a letter and a number");
+  await assert.rejects(accountHash("bob", { CFOS_API_PASSWORD: "" }, SALT), /CFOS_API_PASSWORD/);
+  await assert.rejects(accountHash("bob", { CFOS_API_PASSWORD: "hunter22" }, SALT),
+    /^Error: the password in CFOS_API_PASSWORD is too weak: it must include a special character\.$/);
 });
 
 test("its help says it is for a local or test instance, where the password comes from and how to act as the user", () => {

@@ -78,8 +78,16 @@ export type UserAiModelRecord = {
 export type LoginSessionRecord = {
   tokenId: string,  // sha256 hash of token, hex-formatted
   created: Date,
-  /** Device sessions expire server-side; legacy browser sessions have no expiry. */
+  /**
+   * When the session stops working. A browser session made before sessions expired has none until
+   * it next authenticates, which gives it one.
+   */
   expiresAt?: Date,
+  /**
+   * True for a browser session, whose `expiresAt` moves forward while it is used, so that it ends
+   * SESSION_IDLE_MS after its last use. A device session's expiry is fixed.
+   */
+  idle?: true,
   /** A staged device session cannot authenticate until its handoff is consumed. */
   pendingUntil?: Date,
 }
@@ -367,6 +375,11 @@ export function makeUserStorage(storage: DurableObjectStorage) {
       //
       // null = password disabled (e.g. because some other auth mechanism is used)
       passwordHashHash: <Uint8Array | null>null,
+      // Wrong passwords given in a row (to login() or as changePassword()'s old password), when the
+      // last was given, and when the next attempt is allowed (unix ms; 0 = at once). A right
+      // password clears it. See UserDurableObject's #checkPassword().
+      passwordThrottle: <{ failures: number; lastAt: number; retryAt: number }>
+          { failures: 0, lastAt: 0, retryAt: 0 },
       // Current profile revision, bumped every time the user updates their
       // public-facing profile. Currently this is only bumped when the user
       // changes their display name.

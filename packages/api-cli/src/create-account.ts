@@ -91,7 +91,8 @@ export function createAccountHelp(instance: DefaultInstance = defaultInstance({}
     "instance with signups or password sign-in off.",
     "",
     "The password comes from CFOS_API_PASSWORD, never the command line, hashed as password sign-in",
-    "hashes it. Then act as the new user with the same CFOS_API_PASSWORD and --username:",
+    "hashes it. It needs at least 8 characters, among them a letter, a number and a special character.",
+    "Then act as the new user with the same CFOS_API_PASSWORD and --username:",
     `  CFOS_API_PASSWORD=... cf-os api create-account bob --url ${DEV_SERVER_URL}`,
     `  CFOS_API_PASSWORD=... cf-os api whoami --url ${DEV_SERVER_URL} --username bob`,
     "",
@@ -124,8 +125,29 @@ export const DRY_RUN_HASH = { $passwordHash: "CFOS_API_PASSWORD" };
  * in with it. Read and hashed before connecting: argon2id takes a moment.
  */
 export async function accountHash(username: string, env: NodeJS.ProcessEnv, serviceSalt: readonly number[]): Promise<Uint8Array> {
-  return passwordHash(username, requireEnv(env, "CFOS_API_PASSWORD", "create-account",
-    " (the new account's password, which --username then signs in with)"), serviceSalt);
+  const password = requireEnv(env, "CFOS_API_PASSWORD", "create-account",
+    " (the new account's password, which --username then signs in with)");
+  const problem = passwordProblem(password);
+  if (problem) throw new UsageError(`the password in CFOS_API_PASSWORD is too weak: it ${problem}.`);
+  return passwordHash(username, password, serviceSalt);
+}
+
+/**
+ * What is wrong with `password` as a new account's password, to follow "it ", or undefined: the
+ * rule of `passwordProblem()` in packages/workshop-shared/src/api.ts, which this package cannot
+ * import (it runs from a published package, without the workspace). At least 8 characters, among
+ * them a letter, a number and a character that is neither; a space is not one. The server is given
+ * a hash and cannot check, so the rule holds only where a client applies it.
+ */
+export function passwordProblem(password: string): string | undefined {
+  if ([...password].length < 8) return "must be at least 8 characters";
+  const missing: string[] = [];
+  if (!/\p{L}/u.test(password)) missing.push("a letter");
+  if (!/\p{N}/u.test(password)) missing.push("a number");
+  if (!/[^\p{L}\p{N}\s]/u.test(password)) missing.push("a special character");
+  if (missing.length === 0) return undefined;
+  const last = missing.pop()!;
+  return `must include ${missing.length ? `${missing.join(", ")} and ${last}` : last}`;
 }
 
 /**

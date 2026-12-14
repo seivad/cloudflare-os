@@ -116,7 +116,9 @@ class AuthenticatedApiImpl extends RpcTarget implements AuthenticatedApi {
       userId: DurableObjectId,
       private abortSession: (reason: Error) => void,
       private via: AdminVia,
-      private accessSession?: { jwt: string; expiresAt: number }) {
+      private accessSession?: { jwt: string; expiresAt: number },
+      /** The id of the session token this connection authenticated with, if it used one. */
+      private sessionTokenId?: string) {
     super();
 
     this.#userId = userId;
@@ -179,7 +181,11 @@ class AuthenticatedApiImpl extends RpcTarget implements AuthenticatedApi {
         .searchUsers(query, [this.#userId.name!, ...excludeIds]));
   }
   changePassword(oldHash: Uint8Array, newHash: Uint8Array): Promise<void> {
-    return this.#user.changePassword(oldHash, newHash);
+    return this.#user.changePassword(oldHash, newHash, this.sessionTokenId);
+  }
+
+  async logout(): Promise<void> {
+    if (this.sessionTokenId) await this.#user.revokeSession(this.sessionTokenId);
   }
   hasPasswordLogin(): Promise<boolean> {
     return retryOnDoReset(() => this.#user.hasPasswordLogin());
@@ -905,14 +911,15 @@ class PublicApiImpl extends RpcTarget implements PublicApi {
     }
 
     let userId = this.users.idFromName(split[0]);
-    await this.users.get(userId).authenticate(split[1]);
+    let sessionTokenId = await this.users.get(userId).authenticate(split[1]);
     this.#limitCli(userId);
     recordAnalytics(this.ctx, this.env, {
       event_name: "user_authenticated",
       user_id: userId.toString(),
       source: "session_token",
     });
-    return new AuthenticatedApiImpl(this.ctx, this.env, userId, this.abortSession, this.via);
+    return new AuthenticatedApiImpl(this.ctx, this.env, userId, this.abortSession, this.via,
+        undefined, sessionTokenId);
   }
 
   async authenticateFromCfAccess(): Promise<AuthenticatedApi> {
@@ -1159,12 +1166,36 @@ export default {
       return await newWorkersRpcResponse(req,
           new PublicApiImpl(ctx, env, abortSession, accessSession,
               !local && cli, cli ? "cli" : "api"),
-          { abortSignal: abortController.signal });
+          { abortSignal: abortController.signal, onSendError: withoutObjectId });
     }
 
     return new Response("Not Found", {status: 404});
   }
 } satisfies ExportedHandler<Env>;
+
+/**
+ * Takes the Durable Object id off an error the API is about to send, unless the error says the
+ * object was reset, unreachable or overloaded.
+ *
+ * `enhanced_error_serialization` puts `durableObjectId` and `remote` on every error that crosses a
+ * Durable Object's boundary. The frontend reads the id only to report a reset (rpcErrors.ts). Any
+ * other error is an answer the API gave on purpose, to a caller who may not be signed in, and
+ * which of the deployment's objects gave it is not theirs to learn. Mutates and returns nothing,
+ * so that Cap'n Web sends the error as it otherwise would, without a stack.
+ */
+function withoutObjectId(error: Error): void {
+  let flagged = error as Error & Record<string, unknown>;
+  if (flagged.durableObjectReset === true || flagged.retryable === true ||
+      flagged.overloaded === true) {
+    return;
+  }
+  try {
+    delete flagged.durableObjectId;
+    delete flagged.remote;
+  } catch {
+    // A frozen error keeps its properties; sending it is better than failing the call.
+  }
+}
 
 // Extend Cap'n Web's RpcSessionOptions with an AbortSignal.
 //
@@ -1181,12 +1212,30 @@ type ExtendedRpcSessionOptions = RpcSessionOptions & {
 async function newWorkersRpcResponse(
     request: Request, localMain: any, options?: ExtendedRpcSessionOptions) {
   if (request.method === "POST") {
-    let response = await newHttpBatchRpcResponse(request, localMain, options);
+    let response: Response;
+    try {
+      response = await newHttpBatchRpcResponse(request, localMain, options);
+    } catch (err) {
+      // Cap'n Web throws on a body that is not an RPC batch. Anyone can send one without signing
+      // in, so it is the caller's mistake and a 400, not an uncaught exception: that would be a
+      // Cloudflare error page when deployed and a stack trace with file paths under `wrangler dev`.
+      // An error a call itself raised is never here: it goes back in the batch as a rejection.
+      logger.warn("refused a malformed rpc batch", { event: "api.batch.malformed", error: err });
+      return new Response("Bad RPC request.", {
+        status: 400,
+        headers: {
+          "Content-Type": "text/plain;charset=UTF-8",
+          "Access-Control-Allow-Origin": "*",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
     // Since we're exposing the same API over WebSocket, too, and WebSocket always allows
     // cross-origin requests, the API necessarily must be safe for cross-origin use (e.g. because
     // it uses in-band authorization, as recommended in the readme). So, we might as well allow
     // batch requests to be made cross-origin as well.
     response.headers.set("Access-Control-Allow-Origin", "*");
+    response.headers.set("X-Content-Type-Options", "nosniff");
     return response;
   } else if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
     return newWorkersWebSocketRpcResponse(request, localMain, options);

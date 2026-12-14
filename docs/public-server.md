@@ -209,3 +209,26 @@ with `PUBLIC_BASE_URL`):
 
 See [docs/oauth-signin.md](oauth-signin.md) and [docs/ai-gateway-billing.md](ai-gateway-billing.md)
 for the full list of options, the free-tier / top-up behavior, and the storage bindings involved.
+
+## Password accounts and sessions
+
+Built-in password accounts are for self-hosting and local use; behind Cloudflare Access, or with
+`DISABLE_PASSWORD_AUTH=true`, `login()` and `createAccount()` refuse and none of this applies.
+
+- **The password rule** is `passwordProblem()` in `packages/workshop-shared/src/api.ts`: at least
+  8 characters, among them a letter, a number and a special character. The sign-up page, the
+  change-password form and `cf-os api create-account` apply it. The server cannot: a client sends
+  argon2id of the password and never the password, so someone who writes their own client can give
+  their own account any password. What protects every account, whatever its password, is the wait
+  below.
+- **Wrong passwords** are counted per account, for `login()` and for `changePassword()`'s old
+  password alike. Five in a row are free; each further one makes the next attempt wait, 30 seconds
+  doubling to 15 minutes, and an attempt made during the wait is refused untested. A right password
+  clears the count, as does an hour without a wrong one. Someone can use the wait to keep an
+  account's owner from signing in for up to 15 minutes at a time; sessions already open are not
+  affected.
+- **A browser session** ends 30 days after its last use, and at once when its browser signs out
+  (`AuthenticatedApi.logout()`). Changing the password ends every session but the one that changed
+  it. A session made before sessions expired gets its 30 days the next time it is used. Signing
+  out stops the token authenticating again; a connection already open with it lasts until it
+  closes.

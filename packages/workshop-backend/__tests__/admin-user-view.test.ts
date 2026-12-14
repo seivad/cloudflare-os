@@ -687,12 +687,14 @@ describe("a view's answers", () => {
       quickModel: "model-c",
     });
 
-    // Latest first: the browser session, which has no expiry, then the seeded ones.
+    // Latest first: the browser session, whose expiry is its last use plus the idle lifetime,
+    // then the seeded ones.
     let browserSession = storage.sessions.get(await tokenIdOf(seeded.token))!;
+    expect(browserSession.expiresAt).toBeInstanceOf(Date);
     expect(answers.listSessions).toStrictEqual({
       total: 7,
       sessions: [
-        { created: browserSession.created },
+        { created: browserSession.created, expiresAt: browserSession.expiresAt },
         { created: past(10), expiresAt: seeded.deviceExpiresAt },
         {
           created: past(11), expiresAt: seeded.stagedExpiresAt,
@@ -1180,7 +1182,9 @@ describe("the account under inspection", () => {
         workspaceId: WORKSPACE, chatId: 1, chatTitle: CHAT_TITLE, sequence: 1,
         expiresAt: new Date(Date.now() + 600_000),
       });
-      // A pending expiry with no alarm set: the missing alarm the recovery re-arms.
+      // A pending expiry with no alarm set: the missing alarm the recovery re-arms. Creating the
+      // account armed one for its session's expiry, so it is taken away to be missing.
+      await state.storage.deleteAlarm();
       let flowAt = Date.now() + 3_600_000;
       storage.pendingConnectFlows.put(
           { nonceHash: "nonce-hash-queued", accountId: 0, expiresAt: new Date(flowAt) });

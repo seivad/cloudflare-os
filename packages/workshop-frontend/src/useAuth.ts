@@ -144,6 +144,24 @@ export function useAuth(publicApi: RpcStub<PublicApi>) {
           console.error('Failed to stop browser notifications:', error))
       : Promise.resolve()
 
+    // End the session on the server too, so that a copy of the token stops working (another
+    // device's, or one taken from this browser). After push is released, which needs the session,
+    // and over a fresh authenticate, as the stub in state is disposed below. Best-effort: this
+    // browser is signed out either way.
+    const token = localStorage.getItem('authToken')
+    if (token && !CF_ACCESS_MODE) {
+      void releasePush.then(async () => {
+        const session = publicApi.authenticate(token)
+        try {
+          await session.logout()
+        } catch (error) {
+          console.debug('Failed to end the session on the server:', error)
+        } finally {
+          session[Symbol.dispose]()
+        }
+      })
+    }
+
     setAuthState(prev => {
       prev.authenticatedApi?.[Symbol.dispose]()
       return {
