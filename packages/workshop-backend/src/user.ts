@@ -597,17 +597,26 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
    * The wait can be used to keep an account's owner out by guessing wrongly on purpose; it is short
    * enough to sit out, and their open sessions keep working. An account with no password is never
    * counted, so that guessing at names that do not exist writes nothing.
+   *
+   * During the wait a `quiet` caller is told false, as for a wrong password, and any other is
+   * refused with an error saying how long is left. login() is quiet: it answers a name nobody has
+   * with the same null, and an error only an account that exists can give would say which names
+   * do.
    */
-  async #checkPassword(passwordHash: Uint8Array, actualHashHash: Uint8Array): Promise<boolean> {
+  async #checkPassword(passwordHash: Uint8Array, actualHashHash: Uint8Array, quiet = false)
+      : Promise<boolean> {
+    // Hashed first: nothing may be awaited between reading the count and writing it, or attempts
+    // made at once would each be tested against the count as it stood before any of them.
+    let passwordHashHash = new Uint8Array(await crypto.subtle.digest('SHA-256', passwordHash));
     let now = Date.now();
     let throttle = this.storage.passwordThrottle.get();
     if (throttle.retryAt > now) {
+      if (quiet) return false;
       let seconds = Math.ceil((throttle.retryAt - now) / 1000);
       let wait = seconds >= 90 ? `${Math.ceil(seconds / 60)} minutes` : `${seconds} seconds`;
       throw new Error(`Too many wrong passwords. Try again in ${wait}.`);
     }
 
-    let passwordHashHash = new Uint8Array(await crypto.subtle.digest('SHA-256', passwordHash));
     if (bytesEqual(passwordHashHash, actualHashHash)) {
       if (throttle.failures) this.storage.passwordThrottle.put({ failures: 0, lastAt: 0, retryAt: 0 });
       return true;
@@ -723,8 +732,9 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
   }
 
   /**
-   * A new session's secret for the right password, null for a wrong one or an account without a
-   * password. Throws while wrong passwords are being waited out (see #checkPassword()).
+   * A new session's secret for the right password. Null for a wrong one, for an account without a
+   * password, and for any password while wrong ones are being waited out (see #checkPassword()):
+   * the three are not told apart, so the answer never says whether the account exists.
    */
   async login(passwordHash: Uint8Array): Promise<string | null> {
     let actualHashHash = this.storage.passwordHashHash.get();
@@ -732,7 +742,7 @@ export class UserDurableObject extends DurableObject<Cloudflare.Env> {
       return null;
     }
 
-    if (!await this.#checkPassword(passwordHash, actualHashHash)) {
+    if (!await this.#checkPassword(passwordHash, actualHashHash, true)) {
       return null;
     }
 

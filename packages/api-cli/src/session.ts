@@ -429,7 +429,10 @@ export async function connect(
       : new Uint8Array();
     signIn = async (main) => {
       const token: unknown = await main.login(username, hash);
-      if (typeof token !== "string") throw new Error(`wrong username or password for ${username}.`);
+      if (typeof token !== "string") {
+        throw new Error(`wrong username or password for ${username}. (After several wrong passwords in a row, ` +
+          "sign-in to an account pauses for up to 15 minutes.)");
+      }
       return { api: main.authenticate(token) };
     };
   }

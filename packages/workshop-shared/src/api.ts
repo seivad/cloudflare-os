@@ -147,8 +147,10 @@ export interface PublicApi extends RpcTarget {
    * Returns a token to store in local storage and pass to `authenticate()` in the future.
    *
    * Returns null if login failed (no such user or wrong password). After several wrong passwords
-   * in a row for one account, further attempts on it are refused for a while, with an error saying
-   * how long: 30 seconds at first, doubling to 15 minutes.
+   * in a row for one account, further attempts on it fail for a while whatever the password: 30
+   * seconds at first, doubling to 15 minutes. They return null like any other failure, so that the
+   * answer does not say whether the account exists; a client's message for null should mention
+   * the pause.
    *
    * `passwordHash` is derived from the user's password as follows:
    *
@@ -843,8 +845,8 @@ export interface AuthenticatedApi extends RpcTarget {
    * Change the user's password, if using password-based authentication. Every other session of
    * the account ends: only the one this connection authenticated with keeps working.
    *
-   * A wrong `oldHash` counts as a wrong sign-in does, and after several in a row the call is
-   * refused for a while (see `PublicApi.login()`).
+   * A wrong `oldHash` counts as a wrong sign-in does (see `PublicApi.login()`), and after several
+   * in a row the call is refused for a while, with an error saying how long.
    *
    * See `PublicApi.login()` for an explanation of the hashing algorithm, and `passwordProblem()`
    * for the rule a client must hold the new password to before hashing it.

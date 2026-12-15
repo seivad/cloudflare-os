@@ -72,14 +72,28 @@ describe("wrong passwords", () => {
     for (let i = 0; i < PASSWORD_FREE_FAILURES; i++) {
       expect(await user.login(hash(`wrong${i}`))).toBeNull();
     }
-    expect(await thrown(user, instance => instance.login(right)))
+    // As for a wrong password or a name nobody has: the answer does not say the account exists.
+    expect(await user.login(right)).toBeNull();
+    expect(await user.login(hash("wrong"))).toBeNull();
+    expect(await thrown(user, instance => instance.changePassword(right, hash("new"))))
         .toMatch(/^Too many wrong passwords\. Try again in \d+ seconds\.$/);
-    expect(await thrown(user, instance => instance.login(hash("wrong"))))
-        .toMatch(/Too many wrong passwords/);
     // A refused attempt is not tested, so it is not counted either.
     const held = await runInDurableObject(user,
         (instance: UserInternals) => instance.storage.passwordThrottle.get());
     expect(held.failures).toBe(PASSWORD_FREE_FAILURES);
+  });
+
+  it("are counted one by one when many are tried at once", async () => {
+    const { user } = await account();
+    const tries = PASSWORD_FREE_FAILURES * 4;
+    // Inside the object, so that the attempts interleave at its awaits rather than queue at its door.
+    await runInDurableObject(user, (instance: UserDurableObject) =>
+        Promise.all(Array.from({ length: tries }, (_, i) => instance.login(hash(`guess${i}`)))));
+    const { failures, retryAt } = await runInDurableObject(user,
+        (instance: UserInternals) => instance.storage.passwordThrottle.get());
+    // The free ones were tested and counted; every attempt after them met the wait untested.
+    expect(failures).toBe(PASSWORD_FREE_FAILURES);
+    expect(retryAt).toBeGreaterThan(Date.now());
   });
 
   it("wait twice as long with each further one, up to the longest wait, and are forgotten in time", async () => {
@@ -126,8 +140,7 @@ describe("wrong passwords", () => {
     }
     expect(await thrown(user, instance => instance.changePassword(right, hash("new"), tokenId)))
         .toMatch(/Too many wrong passwords/);
-    expect(await thrown(user, instance => instance.login(hash("new"))))
-        .toMatch(/Too many wrong passwords/);
+    expect(await user.login(right)).toBeNull();
   });
 
   it("write nothing for an account that has no password", async () => {

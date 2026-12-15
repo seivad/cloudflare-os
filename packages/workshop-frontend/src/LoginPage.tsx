@@ -46,7 +46,8 @@ export default function LoginPage({ rpcStub, onLoginSuccess }: LoginPageProps) {
           window.location.reload()
         }
       } else {
-        setError('Invalid username or password')
+        // Also what a paused account answers (PublicApi.login()), so the pause is mentioned here.
+        setError('Invalid username or password. After several wrong tries, sign-in pauses for up to 15 minutes.')
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed')
