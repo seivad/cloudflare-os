@@ -124,7 +124,7 @@ describe("cf-os api on a deployment", () => {
   it("refuses every call that signs no one in: createAccount and the public commands", async () => {
     using api = await connect(deployment([]), CLI);
     const username = unique("newcomer");
-    await expect(api.createAccount(username, username, new Uint8Array([1]))).rejects.toThrow(REFUSED);
+    await expect(api.createAccount(username, username, new Uint8Array(32).fill(1))).rejects.toThrow(REFUSED);
     await expect(api.getServerConfig()).rejects.toThrow(REFUSED);
     await expect(api.ping()).rejects.toThrow(REFUSED);
     await expect(api.getBlueprint("format.document")).rejects.toThrow(REFUSED);
@@ -162,10 +162,17 @@ describe("other clients, and the CLI on a local instance", () => {
       using api = await connect(deployment([unique("admin")], options), userAgent);
       expect((await api.getServerConfig()).signupsEnabled).toBe(true);
       const username = unique("user");
-      const token = await api.createAccount(username, username, new Uint8Array([1, 2, 3]));
+      // What is plainly no hash of a password is refused: nothing, or a few bytes.
+      for (const notAHash of [new Uint8Array(0), new Uint8Array([1, 2, 3]), new Uint8Array(33)]) {
+        await expect(api.createAccount(username, username, notAHash)).rejects.toThrow(/not a password hash/);
+      }
+      const hash = new Uint8Array(32).fill(1);
+      const token = await api.createAccount(username, username, hash);
       if (token === null) throw new Error(`${username} was taken.`);
       using session = api.authenticate(token);
       expect(await session.amIAdmin()).toBe(false);
+      await expect(session.changePassword(hash, new Uint8Array(0))).rejects.toThrow(/not a password hash/);
+      await session.changePassword(hash, new Uint8Array(32).fill(2));
     });
   }
 });

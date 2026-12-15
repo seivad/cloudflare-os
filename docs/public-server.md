@@ -219,8 +219,9 @@ Built-in password accounts are for self-hosting and local use; behind Cloudflare
   8 characters, among them a letter, a number and a special character. The sign-up page, the
   change-password form and `cf-os api create-account` apply it. The server cannot: a client sends
   argon2id of the password and never the password, so someone who writes their own client can give
-  their own account any password. What protects every account, whatever its password, is the wait
-  below.
+  their own account any password, the empty one included. The server refuses only what is
+  plainly no hash (anything but 32 bytes). What protects every account, whatever its password, is
+  the wait below.
 - **Wrong passwords** are counted per account, for `login()` and for `changePassword()`'s old
   password alike. Five in a row are free; each further one makes the next attempt wait, 30 seconds
   doubling to 15 minutes, and an attempt made during the wait fails untested. A right password

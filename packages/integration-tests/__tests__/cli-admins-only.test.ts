@@ -74,7 +74,7 @@ describe("on a deployment", () => {
 
     // A browser signs carol up, and her session token is refused from the CLI.
     using publicApi = connect(harness.url);
-    const token = await publicApi.createAccount(carol!, carol!, new Uint8Array([1, 2, 3]));
+    const token = await publicApi.createAccount(carol!, carol!, new Uint8Array(32).fill(1));
     if (token === null) throw new Error(`${carol} was taken.`);
     const asCarol = await cfOsApi(["--auth", "token", "am-i-admin"], { CFOS_API_TOKEN: token });
     expect(asCarol).toMatchObject({ code: 1 });

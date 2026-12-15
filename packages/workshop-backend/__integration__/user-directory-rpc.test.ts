@@ -18,7 +18,7 @@ async function connect(): Promise<RpcStub<PublicApi>> {
 
 async function authenticate(publicApi: RpcStub<PublicApi>, prefix: string, displayName: string) {
   const username = prefix + crypto.randomUUID().replaceAll("-", "");
-  const token = await publicApi.createAccount(username, displayName, new Uint8Array([1, 2, 3]));
+  const token = await publicApi.createAccount(username, displayName, new Uint8Array(32).fill(1));
   if (token === null) throw new Error(`Failed to create ${username}.`);
   return { username, api: await publicApi.authenticate(token) };
 }

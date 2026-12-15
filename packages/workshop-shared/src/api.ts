@@ -181,7 +181,7 @@ export interface PublicApi extends RpcTarget {
    *
    * See login() (above) for an explanation of the password hashing algorithm. The server never
    * sees the password, so it cannot hold it to a rule: the client must, with `passwordProblem()`,
-   * before it hashes one.
+   * before it hashes one. The server refuses a `passwordHash` that is not 32 bytes long.
    *
    * This API may be disabled when the server uses SSO for authentication.
    */
@@ -849,7 +849,8 @@ export interface AuthenticatedApi extends RpcTarget {
    * in a row the call is refused for a while, with an error saying how long.
    *
    * See `PublicApi.login()` for an explanation of the hashing algorithm, and `passwordProblem()`
-   * for the rule a client must hold the new password to before hashing it.
+   * for the rule a client must hold the new password to before hashing it. A `newHash` that is
+   * not 32 bytes long is refused.
    */
   changePassword(oldHash: Uint8Array, newHash: Uint8Array): Promise<void>;
 

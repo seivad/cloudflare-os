@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
 
 type CodedError = Error & { code?: unknown };
 
-const PASSWORD_HASH = new Uint8Array([1, 2, 3]);
+const PASSWORD_HASH = new Uint8Array(32).fill(1);
 // Also whitelisted in vitest.integration.config.ts onUnhandledError: capabilities held across
 // the injected abort reject on their own schedule.
 const USER_DO_ABORT_REASON = "user-DO reset injected by test";

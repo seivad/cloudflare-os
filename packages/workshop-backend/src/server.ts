@@ -181,6 +181,7 @@ class AuthenticatedApiImpl extends RpcTarget implements AuthenticatedApi {
         .searchUsers(query, [this.#userId.name!, ...excludeIds]));
   }
   changePassword(oldHash: Uint8Array, newHash: Uint8Array): Promise<void> {
+    requirePasswordHash(newHash);
     return this.#user.changePassword(oldHash, newHash, this.sessionTokenId);
   }
 
@@ -985,6 +986,8 @@ class PublicApiImpl extends RpcTarget implements PublicApi {
       throw new Error("New signups are currently disabled on this deployment.");
     }
 
+    requirePasswordHash(passwordHash);
+
     username = normalizeUsername(username);
 
     let id = this.users.idFromName(username);
@@ -1172,6 +1175,20 @@ export default {
     return new Response("Not Found", {status: 404});
   }
 } satisfies ExportedHandler<Env>;
+
+/** The length of the argon2id hash a client sends in place of a password (see PublicApi.login()). */
+const PASSWORD_HASH_BYTES = 32;
+
+/**
+ * Refuses a new password's hash that is not the shape every client's hash has. The server is
+ * never shown a password and cannot hold one to the rule (see `passwordProblem()`); it can refuse
+ * what is plainly no hash of one: nothing at all, or a few bytes somebody typed.
+ */
+function requirePasswordHash(hash: Uint8Array): void {
+  if (!(hash instanceof Uint8Array) || hash.byteLength !== PASSWORD_HASH_BYTES) {
+    throw new Error("That is not a password hash: this API takes the 32-byte argon2id hash of the password.");
+  }
+}
 
 /**
  * Takes the Durable Object id off an error the API is about to send, unless the error says the
